@@ -1,0 +1,94 @@
+;; Title: NebulaForge Yield Orchestrator
+;;
+;; Summary:
+;; A programmatic vault that routes deposits across curated
+;; strategies, picking the highest-APR venues while enforcing
+;; risk and allocation guardrails.
+;;
+;; Description:
+;; NebulaForge is a non-custodial yield router built for
+;; composability. Users deposit a SIP-010 fungible token and
+;; receive proportional vault shares. The protocol tracks TVL,
+;; strategy metadata (risk, APY, TVL), and allocation bands.
+;; Deposits auto-allocate to the current best eligible strategy;
+;; withdrawals redeem underlying tokens pro-rata. Operators can
+;; add strategies, update APYs, and toggle an emergency halt.
+;;
+;; Notes:
+;; - Token transfers follow SIP-010 semantics. On deposit, the
+;;   call to `token.transfer` debits the caller (tx-sender) to
+;;   this contract. On withdrawal, the contract sends tokens
+;;   back to the user using `as-contract`.
+;; - This reference keeps share-accounting simple for clarity.
+;;   Review math, fees, and slippage controls before production.
+
+;; Import the SIP-010 fungible token trait
+(use-trait sip-010-trait 'SP3FBR2AGK5H9QBDH3EEN6DF8EK8JY7RX8QJ5SVTE.sip-010-trait-ft-standard.sip-010-trait)
+
+;; Constants & Error Codes
+(define-constant contract-name "yield-aggregator")
+(define-constant ERR-NOT-AUTHORIZED (err u100))
+(define-constant ERR-INVALID-AMOUNT (err u101))
+(define-constant ERR-INSUFFICIENT-BALANCE (err u102))
+(define-constant ERR-STRATEGY-EXISTS (err u103))
+(define-constant ERR-STRATEGY-NOT-FOUND (err u104))
+(define-constant ERR-STRATEGY-DISABLED (err u105))
+(define-constant ERR-MAX-STRATEGIES-REACHED (err u106))
+(define-constant ERR-SLIPPAGE-TOO-HIGH (err u107))
+(define-constant ERR-EMERGENCY-SHUTDOWN (err u108))
+(define-constant ERR-TOKEN-NOT-SET (err u109))
+
+;; Data Variables
+(define-data-var contract-owner principal tx-sender)
+(define-data-var emergency-shutdown bool false)
+(define-data-var total-value-locked uint u0)
+(define-data-var performance-fee uint u200) ;; 2% in basis points
+(define-data-var management-fee uint u100) ;; 1% in basis points
+(define-data-var max-strategies uint u10)
+;; Store the token contract principal instead of trait
+(define-data-var token-contract (optional principal) none)
+
+;; Data Maps
+(define-map Strategies
+  { strategy-id: uint }
+  {
+    name: (string-utf8 64),
+    protocol: (string-utf8 64),
+    enabled: bool,
+    tvl: uint,
+    apy: uint,
+    risk-score: uint,
+    last-harvest: uint,
+  }
+)
+
+(define-map UserDeposits
+  { user: principal }
+  {
+    total-deposit: uint,
+    share-tokens: uint,
+    last-deposit-block: uint,
+  }
+)
+
+(define-map StrategyAllocations
+  { strategy-id: uint }
+  {
+    allocation-percentage: uint,
+    min-deposit: uint,
+    max-deposit: uint,
+  }
+)
+
+;; Read-only Functions
+(define-read-only (get-strategy-list)
+  (list u1 u2 u3 u4 u5 u6 u7 u8 u9 u10)
+)
+
+(define-read-only (get-strategy-info (strategy-id uint))
+  (map-get? Strategies { strategy-id: strategy-id })
+)
+
+(define-read-only (get-user-info (user principal))
+  (map-get? UserDeposits { user: user })
+)
