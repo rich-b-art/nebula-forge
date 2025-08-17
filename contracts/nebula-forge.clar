@@ -285,3 +285,85 @@
     (ok true)
   )
 )
+
+(define-public (update-strategy-apy
+    (strategy-id uint)
+    (new-apy uint)
+  )
+  (begin
+    (asserts! (is-contract-owner) ERR-NOT-AUTHORIZED)
+    ;; Validate strategy-id is within valid range
+    (asserts! (and (> strategy-id u0) (<= strategy-id (var-get max-strategies)))
+      ERR-STRATEGY-NOT-FOUND
+    )
+    (asserts! (is-some (map-get? Strategies { strategy-id: strategy-id }))
+      ERR-STRATEGY-NOT-FOUND
+    )
+    ;; Validate APY is reasonable (max 10000% = 1,000,000 basis points)
+    (asserts! (<= new-apy u1000000) ERR-INVALID-AMOUNT)
+
+    (map-set Strategies { strategy-id: strategy-id }
+      (merge
+        (unwrap! (map-get? Strategies { strategy-id: strategy-id })
+          ERR-STRATEGY-NOT-FOUND
+        ) { apy: new-apy }
+      ))
+
+    (ok true)
+  )
+)
+
+(define-public (toggle-emergency-shutdown)
+  (begin
+    (asserts! (is-contract-owner) ERR-NOT-AUTHORIZED)
+    (var-set emergency-shutdown (not (var-get emergency-shutdown)))
+    (ok true)
+  )
+)
+
+(define-public (set-token-contract (new-token <sip-010-trait>))
+  (begin
+    (asserts! (is-contract-owner) ERR-NOT-AUTHORIZED)
+    ;; Ensure we're not setting the same token contract twice
+    (let ((new-token-principal (contract-of new-token)))
+      (asserts! (not (is-eq (var-get token-contract) (some new-token-principal)))
+        ERR-STRATEGY-EXISTS
+      )
+      (var-set token-contract (some new-token-principal))
+      (ok true)
+    )
+  )
+)
+
+;; Internal Math & Allocation
+(define-private (is-contract-owner)
+  (is-eq tx-sender (var-get contract-owner))
+)
+
+;; Simple share logic:
+;; - First depositor: 1:1 shares
+;; - Thereafter: shares = amount * 1_000_000 / TVL
+(define-private (calculate-shares (amount uint))
+  (let ((tvl (var-get total-value-locked)))
+    (if (is-eq tvl u0)
+      amount
+      (/ (* amount u1000000) tvl)
+    )
+  )
+)
+
+;; Redeem math (mirrors share logic with 1_000_000 denominator).
+(define-private (calculate-withdrawal-amount (share-amount uint))
+  (let ((tvl (var-get total-value-locked)))
+    (/ (* share-amount tvl) u1000000)
+  )
+)
+
+(define-private (allocate-to-best-strategy (amount uint))
+  (let ((best (calculate-best-strategy amount)))
+    (if (is-eq (get best-strategy best) u0)
+      (ok true)
+      (reallocate-funds (get best-strategy best) amount)
+    )
+  )
+)
