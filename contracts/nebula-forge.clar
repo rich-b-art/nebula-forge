@@ -92,3 +92,100 @@
 (define-read-only (get-user-info (user principal))
   (map-get? UserDeposits { user: user })
 )
+
+(define-read-only (get-total-tvl)
+  (var-get total-value-locked)
+)
+
+(define-read-only (get-token-contract)
+  (var-get token-contract)
+)
+
+(define-read-only (get-active-strategies)
+  (let (
+      (ids (get-strategy-list))
+      (tuples (map unwrap-strategy ids))
+    )
+    (filter is-strategy-active tuples)
+  )
+)
+
+(define-read-only (calculate-best-strategy (amount uint))
+  (let (
+      (active (get-active-strategies))
+      (seed {
+        best-apy: u0,
+        best-strategy: u0,
+      })
+    )
+    (fold calculate-highest-apy active seed)
+  )
+)
+
+;; Private Helpers (Predicates)
+(define-private (is-strategy-active (strategy {
+  strategy-id: uint,
+  name: (string-utf8 64),
+  protocol: (string-utf8 64),
+  enabled: bool,
+  tvl: uint,
+  apy: uint,
+  risk-score: uint,
+  last-harvest: uint,
+}))
+  (and (get enabled strategy) (> (get apy strategy) u0))
+)
+
+(define-private (calculate-highest-apy
+    (strategy {
+      strategy-id: uint,
+      name: (string-utf8 64),
+      protocol: (string-utf8 64),
+      enabled: bool,
+      tvl: uint,
+      apy: uint,
+      risk-score: uint,
+      last-harvest: uint,
+    })
+    (acc {
+      best-apy: uint,
+      best-strategy: uint,
+    })
+  )
+  (if (and
+      (get enabled strategy)
+      (> (get apy strategy) (get best-apy acc))
+    )
+        {
+      best-apy: (get apy strategy),
+      best-strategy: (get strategy-id strategy),
+    }
+    acc
+  )
+)
+
+;; Public: Deposit / Withdraw
+(define-public (deposit
+    (token <sip-010-trait>)
+    (amount uint)
+  )
+  (let (
+      (user tx-sender)
+      (current (default-to {
+        total-deposit: u0,
+        share-tokens: u0,
+        last-deposit-block: u0,
+      }
+        (map-get? UserDeposits { user: user })
+      ))
+    )
+    (asserts! (not (var-get emergency-shutdown)) ERR-EMERGENCY-SHUTDOWN)
+    (asserts! (> amount u0) ERR-INVALID-AMOUNT)
+    ;; Verify token contract matches stored one if set
+    (asserts!
+      (match (var-get token-contract)
+        stored-token (is-eq (contract-of token) stored-token)
+        true
+      )
+      ERR-TOKEN-NOT-SET
+    )
