@@ -367,3 +367,58 @@
     )
   )
 )
+
+(define-private (reallocate-funds
+    (strategy-id uint)
+    (amount uint)
+  )
+  (let (
+      (strategy (unwrap! (map-get? Strategies { strategy-id: strategy-id })
+        ERR-STRATEGY-NOT-FOUND
+      ))
+      (alloc (unwrap! (map-get? StrategyAllocations { strategy-id: strategy-id })
+        ERR-STRATEGY-NOT-FOUND
+      ))
+    )
+    (asserts! (get enabled strategy) ERR-STRATEGY-DISABLED)
+    (asserts! (>= amount (get min-deposit alloc)) ERR-INVALID-AMOUNT)
+    (asserts! (<= amount (get max-deposit alloc)) ERR-INVALID-AMOUNT)
+
+    ;; Update strategy TVL book-keeping
+    (map-set Strategies { strategy-id: strategy-id }
+      (merge strategy { tvl: (+ (get tvl strategy) amount) })
+    )
+
+    (ok true)
+  )
+)
+
+;; Utilities
+(define-private (unwrap-strategy (strategy-id uint))
+  (let ((maybe (map-get? Strategies { strategy-id: strategy-id })))
+    (if (is-some maybe)
+      (let ((s (unwrap-panic maybe)))
+        {
+          strategy-id: strategy-id,
+          name: (get name s),
+          protocol: (get protocol s),
+          enabled: (get enabled s),
+          tvl: (get tvl s),
+          apy: (get apy s),
+          risk-score: (get risk-score s),
+          last-harvest: (get last-harvest s),
+        }
+      )
+      {
+        strategy-id: strategy-id,
+        name: u"uninitialized",
+        protocol: u"uninitialized",
+        enabled: false,
+        tvl: u0,
+        apy: u0,
+        risk-score: u0,
+        last-harvest: u0,
+      }
+    )
+  )
+)
