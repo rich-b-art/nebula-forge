@@ -189,3 +189,99 @@
       )
       ERR-TOKEN-NOT-SET
     )
+
+    ;; Pull tokens from user into this contract.
+    (try! (contract-call? token transfer amount tx-sender (as-contract tx-sender) none))
+
+    (let (
+        (new-shares (calculate-shares amount))
+        (new-total (+ (get total-deposit current) amount))
+      )
+      (map-set UserDeposits { user: user } {
+        total-deposit: new-total,
+        share-tokens: (+ (get share-tokens current) new-shares),
+        last-deposit-block: stacks-block-height,
+      })
+
+      (var-set total-value-locked (+ (var-get total-value-locked) amount))
+
+      (try! (allocate-to-best-strategy amount))
+
+      (ok true)
+    )
+  )
+)
+
+(define-public (withdraw
+    (token <sip-010-trait>)
+    (share-amount uint)
+  )
+  (let (
+      (user tx-sender)
+      (udep (unwrap! (map-get? UserDeposits { user: user }) ERR-INSUFFICIENT-BALANCE))
+    )
+    (asserts! (<= share-amount (get share-tokens udep)) ERR-INSUFFICIENT-BALANCE)
+    ;; Verify token contract matches stored one if set
+    (asserts!
+      (match (var-get token-contract)
+        stored-token (is-eq (contract-of token) stored-token)
+        true
+      )
+      ERR-TOKEN-NOT-SET
+    )
+
+    (let (
+        (withdraw-amt (calculate-withdrawal-amount share-amount))
+        (new-shares (- (get share-tokens udep) share-amount))
+      )
+      (map-set UserDeposits { user: user } {
+        total-deposit: (- (get total-deposit udep) withdraw-amt),
+        share-tokens: new-shares,
+        last-deposit-block: (get last-deposit-block udep),
+      })
+
+      (var-set total-value-locked (- (var-get total-value-locked) withdraw-amt))
+
+      ;; Send tokens from contract to user.
+      (try! (as-contract (contract-call? token transfer withdraw-amt tx-sender user none)))
+
+      (ok withdraw-amt)
+    )
+  )
+)
+
+;; Admin Functions
+(define-public (add-strategy
+    (name (string-utf8 64))
+    (protocol (string-utf8 64))
+    (min-deposit uint)
+    (max-deposit uint)
+  )
+  (let ((count (len (get-strategy-list))))
+    (asserts! (is-contract-owner) ERR-NOT-AUTHORIZED)
+    (asserts! (< count (var-get max-strategies)) ERR-MAX-STRATEGIES-REACHED)
+    ;; Validate inputs
+    (asserts! (> (len name) u0) ERR-INVALID-AMOUNT)
+    (asserts! (> (len protocol) u0) ERR-INVALID-AMOUNT)
+    (asserts! (> min-deposit u0) ERR-INVALID-AMOUNT)
+    (asserts! (> max-deposit min-deposit) ERR-INVALID-AMOUNT)
+
+    (map-set Strategies { strategy-id: (+ count u1) } {
+      name: name,
+      protocol: protocol,
+      enabled: true,
+      tvl: u0,
+      apy: u0,
+      risk-score: u0,
+      last-harvest: stacks-block-height,
+    })
+
+    (map-set StrategyAllocations { strategy-id: (+ count u1) } {
+      allocation-percentage: u0,
+      min-deposit: min-deposit,
+      max-deposit: max-deposit,
+    })
+
+    (ok true)
+  )
+)
